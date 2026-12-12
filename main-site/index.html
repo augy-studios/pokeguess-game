@@ -191,8 +191,9 @@
                 </div>
                 <ul id="lobbyPlayers" class="lobby-players" aria-label="Players"></ul>
                 <p id="netStatus" class="net-status" role="status" aria-live="polite"></p>
-                <p class="field-note">Every device needs to be on the same wifi, or sharing one device's hotspot. PeerJS's free
-                    server introduces the devices and sees their IP addresses, never the game.</p>
+                <p class="field-note">Works best with every device on the same wifi, or sharing one device's hotspot. PeerJS's free
+                    server introduces the devices and sees their IP addresses, never the game. If a direct link fails, the game
+                    can go through Cloudflare's relay, which also sees the IP addresses but only ever carries encrypted data.</p>
                 <div class="round-actions">
                     <button id="lobbyStartBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="play"></span>Start game</button>
                     <button id="newCodeBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="refresh"></span>New code</button>

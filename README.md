@@ -15,7 +15,7 @@ offline, every Pokémon's artwork included.
 | --- | --- |
 | `main-site/`, the PWA and its API (`main-site/api/`) | Vercel, root directory `main-site` |
 | Database, `pokeguess_*` tables | The shared uwuapps Supabase project |
-| Games with others | Browser to browser over WebRTC. PeerJS's public broker introduces the devices; nothing of ours is in between |
+| Games with others | Browser to browser over WebRTC. PeerJS's public broker introduces the devices. If a guest's direct link fails, it retries through Cloudflare's TURN relay with credentials from `/api/turn` (encrypted end to end) |
 
 There is nothing on the VPS.
 
@@ -25,11 +25,13 @@ There is nothing on the VPS.
 README.md
 migrations/      SQL to run in the Supabase SQL editor, in number order
 scripts/         pre-deploy checks, tests, and the data vendoring script
+docs/            the specs this is built to
 main-site/       the site Vercel deploys, including api/
 ```
 
-The `uwuapps-*.md`, `update-bar-spec.md`, `edge-tray-spec.md` and
-`STUN-p2p-spec.md` files at the root are the specs this is built to.
+The `uwuapps-*.md`, `update-bar-spec.md`, `edge-tray-spec.md`,
+`STUN-p2p-spec.md` and `CFTURN-p2p-spec.md` files in `docs/` are the specs
+this is built to.
 `main-site/README.md` covers the app itself.
 
 ## First setup
@@ -39,8 +41,13 @@ The `uwuapps-*.md`, `update-bar-spec.md`, `edge-tray-spec.md` and
    edit one that has been run**; a change is a new numbered file.
 2. On the Vercel project (root directory `main-site`), set the variables in
    `main-site/.env.example`: `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`.
-3. Add the domain `pokeguessr.uwuapps.org` to the Vercel project.
-4. Deploy.
+3. For the relay fallback, set `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN`
+   (see `main-site/.env.example`), and add a Firewall rule: Request Path
+   equals `/api/turn`, Rate Limit by IP, 30 requests per 60 seconds, Deny
+   (429). Without the variables pairing stays STUN only. Emergency stop and
+   costs: `docs/CFTURN-p2p-spec.md`.
+4. Add the domain `pokeguessr.uwuapps.org` to the Vercel project.
+5. Deploy.
 
 Without the variables the site still works in full; the API answers
 `not_configured`, every game says it is not scored, and Share replay gives

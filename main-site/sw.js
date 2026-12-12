@@ -8,13 +8,15 @@
 // What happens to each request:
 //
 //   navigation              the shell this worker owns, network if absent
-//   /api/                   not intercepted: the leaderboard needs the network
+//   /api/                   not intercepted: the leaderboard needs the network,
+//                           and /api/turn (relay credentials) must never be
+//                           cached
 //   /art/                   cache first, from a cache that outlives versions
 //   same origin assets      cache first
 //   Google Fonts            cache first, in a cache that outlives versions
 //   other cross origin      not intercepted (analytics, and PeerJS and its
-//                           broker, which STUN-p2p-spec.md says to leave to
-//                           the network)
+//                           broker, which docs/STUN-p2p-spec.md says to leave
+//                           to the network)
 //   anything but GET        not intercepted
 //
 // Rules that are easy to break here:
@@ -41,7 +43,7 @@
 //    does not already have, a few at a time. Which ones is art/list.json,
 //    written by scripts/vendor-pokemon.mjs.
 
-const VERSION = "pokeguessr-v4";
+const VERSION = "pokeguessr-v5";
 const ART_VERSION = "pokeguessr-art-v1";
 
 const SHELL = `pokeguessr-shell-${VERSION}`;
@@ -213,7 +215,8 @@ self.addEventListener("fetch", (event) => {
   // offline.
   if (url.origin !== self.location.origin) return;
 
-  // The leaderboard API: network only, and the page says so offline.
+  // The leaderboard API and /api/turn: network only. (/api/turn is a POST,
+  // so it is already skipped above; this keeps it skipped regardless.)
   if (url.pathname.startsWith("/api/")) return;
 
   if (request.mode === "navigate") event.respondWith(navigation(request, url));

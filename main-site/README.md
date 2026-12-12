@@ -11,7 +11,7 @@ functions.
 | `sw.js` | Service worker: the offline shell, every artwork, and the update bar's waiting worker. |
 | `manifest.json` | PWA manifest. |
 | `art/` | Every Pokémon's official artwork as WebP, and `list.json`, by `scripts/vendor-pokemon.mjs`. |
-| `css/theme.css` | The uwuapps theme, verbatim from `uwuapps-theme.md`, time-based mode included. |
+| `css/theme.css` | The uwuapps theme, verbatim from `docs/uwuapps-theme.md`, time-based mode included. |
 | `css/style.css` | Layout, the edge tray, the silhouette, the answers, the replay. |
 | `js/` | ES modules, below. |
 | `api/` | The leaderboard and replay API, below. |
@@ -36,10 +36,10 @@ the browser and the server always agree on a game.
 | `view.js` | The question on screen: silhouette or pie, names or typing box, and how an answer went. |
 | `game.js` | The new-game screen, playing alone, the result, submitting, seeds and replay links. |
 | `replay.js` | The instant replay. |
-| `net.js` | Pairing over PeerJS, STUN only, from `STUN-p2p-spec.md`. |
+| `net.js` | Pairing over PeerJS, STUN first with a Cloudflare TURN fallback for guests, from `docs/STUN-p2p-spec.md` and `docs/CFTURN-p2p-spec.md`. |
 | `multiplayer.js` | Games with others on top of `net.js`: hosting, joining, the three ways to play. |
 | `qr.js` | QR encoder for the join link, so it works offline. |
-| `tray.js` | The edge tray, from `edge-tray-spec.md`. |
+| `tray.js` | The edge tray, from `docs/edge-tray-spec.md`. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
 | `theme.js`, `icons.js`, `ui.js`, `update-bar.js`, `app.js` | Theme, inline SVG icons, modal and storage helpers, the update bar, and boot. |
 
@@ -137,6 +137,7 @@ to stop scripted and forged games.
 | `POST /api/leaderboard/name` | Checks a name for the settings, under the same rules |
 | `POST /api/replay/create` | Stores a replay for a `/r/<id>` link |
 | `GET /api/replay?id=` | The replay behind a `/r/<id>` link |
+| `POST /api/turn` | Short-lived Cloudflare TURN credentials for a guest whose direct link failed; same site only |
 
 `_lib/verify.js` is the check; `scripts/test-verify.mjs` tests it without a
 database.
