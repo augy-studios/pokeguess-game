@@ -152,6 +152,28 @@ Cloudflare TURN relay).
 - Add a Vercel Firewall rule by hand: path `/api/match`, keyed by IP, 120
   requests per 60 seconds, action Deny.
 
+## Live chat
+
+Every game with others (a hosted game, a joined game, an online match) has a
+chat button, in the lobby and during play.
+
+- Peer to peer only: text travels over the game's own connection, relayed by
+  the host, and is never sent to or stored on a server. It is gone when the
+  game ends.
+- Free text up to 140 characters, cleaned by the host with the GFTV word
+  filter (`js/chat-core.js`, the same lists as links.gftv.asia; bad words are
+  masked with asterisks and links become "[link]"), plus one-tap quick
+  reactions. A guest's text is cleaned again by the host, so a modified client
+  cannot skip the filter for anybody else.
+- The host allows 3 messages per 5 seconds per player and answers a faster
+  sender with "Slow down a little."
+- Mute a player (this device only), turn chat off (Settings, or the link in
+  the panel; the host still relays for the others), and the host can remove a
+  player, who is then refused for the rest of that game.
+- Messages are drawn as text, never markup. The message types are `chat`,
+  `chatSlow` and `kicked`; builds that do not know them ignore them, so the
+  protocol version is unchanged.
+
 ## api
 
 | Endpoint | What it does |

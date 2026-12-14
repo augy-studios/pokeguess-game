@@ -382,11 +382,44 @@
                 <span class="switch-state"></span><span class="switch" aria-hidden="true"></span>
             </button>
 
+            <p class="modal-section-label">Games with others</p>
+            <button class="setting-toggle" type="button" role="switch" aria-checked="true" data-chat-switch>
+                <span>Live chat</span>
+                <span class="switch-state"></span><span class="switch" aria-hidden="true"></span>
+            </button>
+            <p class="mode-note">Chat is between the players of a game only, never stored, and hidden words are filtered.
+                This is kept in this browser.</p>
+
             <p class="mode-note">
                 The leaderboard name is filled in whenever you add a game, so it is always the last one you
                 used, and it is the name other players see in a game together. Settings are kept in this browser.
             </p>
         </div>
+    </div>
+
+    <!-- Live chat in games with others. Drawn and driven by js/chat.js. -->
+    <div id="chatRoot" class="chat-root">
+        <button id="chatBtn" class="glass-btn chat-btn hidden" type="button" aria-label="Chat" aria-expanded="false" aria-controls="chatPanel">
+            <span data-icon="chat"></span><span id="chatBadge" class="chat-badge hidden" aria-hidden="true"></span>
+        </button>
+        <section id="chatPanel" class="chat-panel glass hidden" aria-label="Chat">
+            <div class="chat-head">
+                <h2 class="chat-title">Chat</h2>
+                <button id="chatOffBtn" class="chat-small" type="button">Turn chat off</button>
+                <button id="chatClose" class="icon-btn small" type="button" aria-label="Close chat"><span data-icon="close"></span></button>
+            </div>
+            <ul id="chatPeople" class="chat-people hidden" aria-label="Players"></ul>
+            <ol id="chatLog" class="chat-log" role="log" aria-live="polite" aria-label="Messages"></ol>
+            <p id="chatNote" class="chat-note" role="status"></p>
+            <div id="chatQuick" class="chat-quick" role="group" aria-label="Quick reactions"></div>
+            <form id="chatForm" class="chat-form" autocomplete="off">
+                <label for="chatInput" class="visually-hidden">Message</label>
+                <input id="chatInput" class="field" type="text" maxlength="140" placeholder="Say something nice"
+                    autocomplete="off" spellcheck="false" enterkeyhint="send">
+                <span id="chatCount" class="chat-count" aria-hidden="true"></span>
+                <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+        </section>
     </div>
 
     <!-- Theme picker modal -->

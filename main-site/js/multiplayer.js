@@ -28,6 +28,12 @@
 //   { type: "ping" }                             guest to host, the heartbeat
 //   { type: "started" }                          host to guest: no new seats now
 //   { type: "old", v }                           host to guest: different build
+//   { type: "chat", text }                       guest to host: live chat, raw text
+//   { type: "chat", from, name, text }           host to everyone: cleaned, from a chat id
+//   { type: "chatSlow" }                         host to a guest sending too fast
+//   { type: "kicked" }                           host to guest: removed from the game
+//
+// Chat (js/chat.js) is relayed by the host and never leaves the connection.
 
 import {
   Host, Guest, generateCode, isValidCode, normaliseCode, CODE_LENGTH, PROTOCOL_VERSION,
@@ -45,6 +51,7 @@ import { newSeed, seedFromText } from "./seed.js";
 import { buildGame, isCorrect, pokemonName } from "./quiz.js";
 import { entry, packLog, unpackLog, cleanTyped, isAnswer, LOG_MAX_CHARS, NONE, SKIP, TIMEOUT } from "./log.js";
 import { scoreLog } from "./score.js";
+import { ChatRelay, cleanIncoming, initChat } from "./chat.js";
 
 const HOST_CODE_KEY = "pokeguessr.hostCode";
 const LAST_CODE_KEY = "pokeguessr.lastCode";
@@ -83,6 +90,8 @@ let code = "";
 let retriedTaken = false;
 let reconnects = 0;
 let wakeLock = null;
+let chatUi = null;
+let nextCid = 1; // chat ids, per hosted game; the host is 0
 
 /* ---- who this tab is ----
    Per tab, so two tabs of one browser are two players, and kept for the
@@ -148,7 +157,8 @@ function newRoom(plan, format) {
     plan, // { difficulty, types, count, seed: text or null }
     round: 0,
     phase: "lobby",
-    players: [{ id: playerId(), name: myName(), link: null, connected: true, lastHeard: Date.now(), entries: [], score: 0, correct: 0 }],
+    chat: new ChatRelay(),
+    players: [{ cid: 0, id: playerId(), name: myName(), link: null, connected: true, lastHeard: Date.now(), entries: [], score: 0, correct: 0 }],
     seed: null,
     game: null,
     roomId: null,
@@ -276,6 +286,10 @@ function onHostMessage(message, from) {
         return;
       }
       if (typeof message.id !== "string" || !/^[A-Za-z0-9_-]{16}$/.test(message.id) || message.id === room.players[0].id) return;
+      if (room.chat.refuses(from, message.id)) {
+        refuse(from, "kicked");
+        return;
+      }
       const known = room.players.find((x) => x.id === message.id);
       if (known) {
         // Back after a reload or a dropped link: the same seat.
@@ -292,7 +306,7 @@ function onHostMessage(message, from) {
         refuse(from, "full");
         return;
       } else {
-        room.players.push({ id: message.id, name: cleanName(message.name), link: from, connected: true, lastHeard: Date.now(), entries: [], score: 0, correct: 0 });
+        room.players.push({ cid: nextCid++, id: message.id, name: cleanName(message.name), link: from, connected: true, lastHeard: Date.now(), entries: [], score: 0, correct: 0 });
       }
       if (room.phase === "lobby") setNetStatus(lobbyStatus());
       changed();
@@ -304,6 +318,9 @@ function onHostMessage(message, from) {
       applyAnswer(seat, message.pick, message.ms, { misses: message.misses, hints: message.hints });
       return;
     }
+    case "chat":
+      if (p) relayChat(p, message.text);
+      return;
     case "bye":
       if (p) {
         p.connected = false;
@@ -322,6 +339,77 @@ function refuse(peerId, type) {
   host.send({ type }, peerId);
   const link = host.links.get(peerId);
   if (link) setTimeout(() => host?.links.get(peerId) === link && host.drop(link), 500);
+}
+
+/* ---- chat and removing a guest ---- */
+
+// One message, from the host's own seat or a guest's: clean, rate limit, then
+// to every connected guest (the sender too, so all screens show the cleaned
+// text) and onto the host's own screen. The host relays whether or not its
+// own screen shows chat.
+function relayChat(p, raw) {
+  if (!room || role !== "host") return;
+  const result = room.chat.handle(p, raw);
+  if (result.slow) {
+    if (p.link) host?.send({ type: "chatSlow" }, p.link);
+    else chatUi?.slow();
+    return;
+  }
+  if (!result.msg) return;
+  const out = { type: "chat", ...result.msg };
+  for (const q of room.players) if (q.link) host.send(out, q.link);
+  chatUi?.receive(out);
+}
+
+function sendChat(text) {
+  if (role === "host" && room) relayChat(room.players[0], text);
+  else if (role === "guest") guest?.send({ type: "chat", text });
+}
+
+// Host only. The guest is told, its link closed, its seat freed the way a
+// leave frees it, and it is refused again for the rest of this game.
+function kickSeat(seat) {
+  if (role !== "host" || !room || seat < 1) return;
+  const p = room.players[seat];
+  if (!p) return;
+  const peer = p.link;
+  room.chat.remove(peer, p.id);
+  if (peer) {
+    host.send({ type: "kicked" }, peer);
+    const link = host.links.get(peer);
+    if (link) setTimeout(() => host?.links.get(peer) === link && host.drop(link), 400);
+  }
+  p.link = null;
+  p.connected = false;
+  room.chat.limit.forget(p.cid);
+  if (room.phase === "lobby") room.players = room.players.filter((x) => x !== p);
+  chatUi?.system(`${p.name} was removed`);
+  if (room.phase === "lobby") setNetStatus(lobbyStatus());
+  changed();
+}
+
+// The guest side of being removed: no reconnecting, and nothing to resume.
+function onKicked() {
+  leaveGuest();
+  chatUi?.setActive(false);
+  game.showPanel("net");
+  $("hostView").classList.add("hidden");
+  $("lobbyStartBtn").classList.add("hidden");
+  $("newCodeBtn").classList.add("hidden");
+  $("netRetryBtn").classList.add("hidden");
+  $("matchAgainBtn").classList.add("hidden");
+  $("matchInfo").classList.add("hidden");
+  $("lobbyPlayers").innerHTML = "";
+  $("lobbySummary").textContent = "";
+  $("netCancelLabel").textContent = "Back";
+  setNetStatus("The host removed you from the game.", true);
+  endMatch();
+}
+
+function syncChatPeople(s) {
+  if (!chatUi) return;
+  const list = s.players.map((p, seat) => ({ cid: p.cid, name: p.name, seat, connected: p.connected })).filter((p) => p.connected);
+  chatUi.setPlayers(list, s.players[s.you]?.cid ?? -1, role === "host");
 }
 
 /* ---- running a game ---- */
@@ -512,6 +600,7 @@ function snapshotFor(seat) {
     players: room.players.map((p) => {
       const e = inTurn ? p.entries[t] : undefined;
       return {
+        cid: p.cid,
         name: p.name,
         connected: p.connected,
         score: p.score,
@@ -534,7 +623,9 @@ function broadcast() {
 function changed() {
   if (!room) return;
   broadcast();
-  render(snapshotFor(0));
+  const mine = snapshotFor(0);
+  syncChatPeople(mine);
+  render(mine);
 }
 
 /* ======================================================================
@@ -793,7 +884,7 @@ function onGuestMessage(message) {
       const s = {
         ...message,
         plan: { difficulty: message.plan.difficulty, types: message.plan.types, count: message.plan.count },
-        players: message.players.map((p) => ({ ...p, name: cleanName(p.name) })),
+        players: message.players.map((p, i) => ({ ...p, name: cleanName(p.name), cid: Number.isInteger(p.cid) ? p.cid : i })),
       };
       if (s.seed !== null) {
         const seed = seedFromText(s.seed);
@@ -805,10 +896,22 @@ function onGuestMessage(message) {
       }
       lastState = Date.now();
       lastSnap = s;
+      syncChatPeople(s);
       render(s);
       renderBar();
       return;
     }
+    case "chat": {
+      const m = cleanIncoming(message);
+      if (m) chatUi?.receive(m);
+      return;
+    }
+    case "chatSlow":
+      chatUi?.slow();
+      return;
+    case "kicked":
+      onKicked();
+      return;
     case "full":
       setNetStatus("That game is full.", true);
       return;
@@ -1092,6 +1195,15 @@ function renderLobby(s) {
     const p = s.players[i];
     li.classList.toggle("gone", !p.connected);
     li.querySelector(".lobby-name").textContent = `${p.name}${i === s.you ? " (you)" : ""}${i === 0 ? ", hosting" : ""}`;
+    if (role === "host" && i > 0) {
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "chat-small lobby-kick";
+      rm.textContent = "Remove";
+      rm.setAttribute("aria-label", `Remove ${p.name} from the game`);
+      rm.addEventListener("click", () => window.confirm(`Remove ${p.name}?`) && kickSeat(i));
+      li.append(rm);
+    }
   });
   const isHost = role === "host";
   const ready = s.players.filter((p) => p.connected).length;
@@ -1304,6 +1416,7 @@ function releaseWakeLock() {
 }
 
 function leave() {
+  chatUi?.setActive(false);
   endMatch();
   if (role === "host") stopHosting();
   else if (role === "guest") leaveGuest();
@@ -1325,6 +1438,8 @@ const adapter = {
 
 export function initMultiplayer({ joinCode } = {}) {
   game.setMultiplayer(adapter);
+  chatUi = initChat({ send: sendChat, kick: kickSeat });
+  hydrateIcons($("chatRoot"));
 
   $("hostBtn").addEventListener("click", () => {
     if (game.soloActive()) return;
@@ -1365,6 +1480,7 @@ export function initMultiplayer({ joinCode } = {}) {
   // The steady beat, which doubles as the host's heartbeat.
   setInterval(() => role === "host" && broadcast(), SNAPSHOT_MS);
   setInterval(() => {
+    chatUi?.setActive(role !== null);
     hostTick();
     if (role === "guest" && lastSnap && lastSnap.phase === "question") {
       // The timer bar between snapshots, and the end of this Pokemon's time.
