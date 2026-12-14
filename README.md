@@ -96,6 +96,7 @@ chat button, in the lobby and during play.
   masked with asterisks and links become "[link]"), plus one-tap quick
   reactions. A guest's text is cleaned again by the host, so a modified client
   cannot skip the filter for anybody else.
+- Kicks also use a hidden random per-browser id, so a reload doesn't get round them. The id isn't the leaderboard key and never leaves the game connection.
 - The host allows 3 messages per 5 seconds per player and answers a faster
   sender with "Slow down a little."
 - Mute a player (this device only), turn chat off (Settings, or the link in

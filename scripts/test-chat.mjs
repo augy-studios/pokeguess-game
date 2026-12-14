@@ -7,7 +7,8 @@
 
 import { readFileSync } from "node:fs";
 import { cleanChat, makeRateLimit, CHAT_MAX } from "../main-site/js/chat-core.js";
-import { ChatRelay, cleanIncoming } from "../main-site/js/chat.js";
+import { ChatRelay, cleanIncoming, BANNED_PIDS_KEY } from "../main-site/js/chat.js";
+import { validPlayerId } from "../main-site/js/player-id.js";
 
 let failed = 0;
 function check(what, ok, detail = "") {
@@ -49,6 +50,58 @@ relay.remove("peer1", "id1");
 check("removed peer id is refused", relay.refuses("peer1", "other"));
 check("removed client id is refused on a new link", relay.refuses("peer9", "id1"));
 check("others are not refused", !relay.refuses("peer2", "id2"));
+
+// The hidden player id. player-id.js caches per module instance, so each case
+// imports a fresh copy against a stubbed localStorage.
+const fakeStorage = (init = {}) => {
+  const m = new Map(Object.entries(init));
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m };
+};
+let nth = 0;
+const freshPlayerId = () => import(`../main-site/js/player-id.js?t=${nth++}`);
+globalThis.localStorage = fakeStorage();
+const pidA = await freshPlayerId();
+const id1 = pidA.getPlayerId();
+check("player id is valid", validPlayerId(id1) === id1);
+check("player id is stable across calls", pidA.getPlayerId() === id1);
+check("player id is stored", globalThis.localStorage.getItem("uwugames.playerId") === id1);
+check("player id survives a reload", (await freshPlayerId()).getPlayerId() === id1);
+globalThis.localStorage = fakeStorage({ "uwugames.playerId": "not valid!!" });
+const id2 = (await freshPlayerId()).getPlayerId();
+check("junk stored id is replaced", validPlayerId(id2) === id2 && id2 !== "not valid!!");
+check("replacement is stored", globalThis.localStorage.getItem("uwugames.playerId") === id2);
+check("player id is not the client key", !globalThis.localStorage.m.has("pokeguessr.clientKey"));
+check("validPlayerId rejects non-strings", [null, undefined, 12345678, {}, ["abcdefgh"]].every((x) => validPlayerId(x) === null));
+check("validPlayerId rejects too short", validPlayerId("abc1234") === null);
+check("validPlayerId rejects too long", validPlayerId("a".repeat(65)) === null);
+check("validPlayerId rejects bad characters", ["abcdefgh!", "abcd efgh", "abcdefg\u00e9h", "<b>abcdefgh"].every((x) => validPlayerId(x) === null));
+check("validPlayerId accepts a uuid", validPlayerId("123e4567-e89b-12d3-a456-426614174000") !== null);
+
+// Banned player ids: refused on a new link and a new tab id, and across a host reload.
+const PID = "123e4567-e89b-12d3-a456-426614174000";
+const ban = new ChatRelay();
+check("pid not banned at first", !ban.refuses("p1", "i1", PID));
+ban.remove("p1", "i1", PID);
+check("banned pid refused with new peer and tab id", ban.refuses("p2", "i2", PID));
+check("other pid not refused", !ban.refuses("p2", "i2", "aaaaaaaa-bbbb"));
+check("missing pid not refused", !ban.refuses("p2", "i2", undefined));
+ban.remove("p3", "i3", "bad pid!");
+check("invalid pid is not stored", ban.removedPids.size === 1);
+const store1 = fakeStorage();
+ban.saveBannedPids(store1);
+check("bans are saved as a json array", JSON.parse(store1.getItem(BANNED_PIDS_KEY)).join() === PID);
+const reloaded = new ChatRelay();
+reloaded.loadBannedPids(store1);
+check("bans survive a host reload on the same code", reloaded.refuses("n1", "n2", PID));
+store1.setItem(BANNED_PIDS_KEY, "{junk");
+const junked = new ChatRelay();
+junked.loadBannedPids(store1);
+check("junk saved bans are ignored", junked.removedPids.size === 0);
+reloaded.clearBannedPids(store1);
+check("clearing forgets the bans", !reloaded.refuses("n1", "n2", PID) && store1.getItem(BANNED_PIDS_KEY) === null);
+const many = new ChatRelay();
+for (let i = 0; i < 80; i++) many.remove(null, null, `pid-number-${String(i).padStart(3, "0")}`);
+check("bans are capped at 50", many.removedPids.size === 50);
 
 check("incoming is cleaned again", cleanIncoming({ from: 3, name: "Bob", text: "<b>hi</b>  there" })?.text === "<b>hi</b> there");
 check("incoming needs a numeric sender", cleanIncoming({ from: "3", name: "Bob", text: "hi" }) === null);

@@ -11,6 +11,7 @@
 //   the panel   the button, the log, mute, quick reactions. DOM only inside
 //               initChat() and what it returns.
 
+import { validPlayerId } from "./player-id.js";
 import { CHAT_KEEP, CHAT_MAX, QUICK_CHAT, chatEnabled, cleanChat, makeRateLimit, setChatEnabled } from "./chat-core.js";
 
 export const SLOW_TEXT = "Slow down a little.";
@@ -22,6 +23,7 @@ export class ChatRelay {
     this.limit = makeRateLimit();
     this.removedPeers = new Set();
     this.removedIds = new Set();
+    this.removedPids = new Set();
   }
 
   // `sender` is { cid, name } from the host's own player list. Returns
@@ -34,14 +36,62 @@ export class ChatRelay {
     return { msg: { from: sender.cid, name: sender.name, text } };
   }
 
-  // A kicked guest is refused again, by link and by tab id, until the session ends.
-  remove(peerId, clientId) {
+  // A kicked guest is refused again, by link, by tab id and by its hidden
+  // player id (js/player-id.js), until the session ends. The player id is
+  // what holds across a reload, which gives the guest a new link and tab id.
+  remove(peerId, clientId, playerId = null) {
     if (peerId) this.removedPeers.add(peerId);
     if (clientId) this.removedIds.add(clientId);
+    const pid = validPlayerId(playerId);
+    if (pid && this.removedPids.size < BANNED_PIDS_MAX) this.removedPids.add(pid);
   }
 
-  refuses(peerId, clientId) {
-    return this.removedPeers.has(peerId) || this.removedIds.has(clientId);
+  refuses(peerId, clientId, playerId = null) {
+    const pid = validPlayerId(playerId);
+    return this.removedPeers.has(peerId) || this.removedIds.has(clientId) || (pid !== null && this.removedPids.has(pid));
+  }
+
+  // The banned player ids, kept for this tab so a host that reloads and hosts
+  // the same code again still refuses them. Never sent anywhere.
+  loadBannedPids(storage = tabStorage()) {
+    try {
+      const list = JSON.parse(storage?.getItem(BANNED_PIDS_KEY) ?? "[]");
+      if (Array.isArray(list)) for (const id of list.slice(0, BANNED_PIDS_MAX)) if (validPlayerId(id)) this.removedPids.add(id);
+    } catch {
+      // Unreadable: no bans restored.
+    }
+  }
+
+  saveBannedPids(storage = tabStorage()) {
+    try {
+      storage?.setItem(BANNED_PIDS_KEY, JSON.stringify([...this.removedPids].slice(-BANNED_PIDS_MAX)));
+    } catch {
+      // Storage refused: the bans last until the page does.
+    }
+  }
+
+  clearBannedPids(storage = tabStorage()) {
+    this.removedPids.clear();
+    clearBannedPidsStorage(storage);
+  }
+}
+
+export const BANNED_PIDS_KEY = "pokeguessr.bannedPids";
+export const BANNED_PIDS_MAX = 50;
+
+function tabStorage() {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function clearBannedPidsStorage(storage = tabStorage()) {
+  try {
+    storage?.removeItem(BANNED_PIDS_KEY);
+  } catch {
+    // Nothing to clear.
   }
 }
 

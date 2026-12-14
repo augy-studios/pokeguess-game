@@ -18,7 +18,8 @@
 //
 // Messages, beyond the spec's hello, state, bye and full:
 //
-//   { type: "hello", v, id, name }               guest to host; id is per tab
+//   { type: "hello", v, id, name, pid }          guest to host; id is per tab, pid is the
+//                                                hidden per-browser id the host bans by
 //   { type: "answer", round, turn, pick, ms, misses, hints }
 //                                                guest to host; misses and
 //                                                hints are Expert's help,
@@ -52,7 +53,9 @@ import { buildGame, isCorrect, pokemonName } from "./quiz.js";
 import { entry, packLog, unpackLog, cleanTyped, isAnswer, LOG_MAX_CHARS, NONE, SKIP, TIMEOUT } from "./log.js";
 import { scoreLog } from "./score.js";
 import { saveOnlineMatch, loadOnlineMatch, clearOnlineMatch } from "./resume.js";
-import { ChatRelay, cleanIncoming, initChat } from "./chat.js";
+import { ChatRelay, cleanIncoming, initChat, clearBannedPidsStorage } from "./chat.js";
+import { validPlayerId } from "./player-id.js";
+import { getPlayerId } from "./player-id.js";
 
 const HOST_CODE_KEY = "pokeguessr.hostCode";
 const LAST_CODE_KEY = "pokeguessr.lastCode";
@@ -196,8 +199,13 @@ export function startHosting(online = null, resume = null) {
 function openHost() {
   // An online match hosts under the code the match gave, and leaves the
   // personal host code alone.
-  code = room.online ? room.online.code : room.fixedCode ? room.fixedCode.code : (readCode(HOST_CODE_KEY) ?? generateCode());
+  const savedCode = room.online || room.fixedCode ? null : readCode(HOST_CODE_KEY);
+  const reusedCode = Boolean(savedCode);
+  code = room.online ? room.online.code : room.fixedCode ? room.fixedCode.code : (savedCode ?? generateCode());
   if (!room.online && !room.fixedCode) store.set(HOST_CODE_KEY, code);
+  // The same code again after a reload keeps the bans; a new code starts clean.
+  if (room.fixedCode || reusedCode) room.chat.loadBannedPids();
+  else room.chat.clearBannedPids();
 
   game.showPanel("net");
   $("netTitle").textContent = room.online ? "Online match" : "Game with others";
@@ -261,6 +269,7 @@ function reopenHost() {
 }
 
 function stopHosting() {
+  clearBannedPidsStorage(); // leaving on purpose ends the bans
   host?.close();
   host = null;
   room = null;
@@ -300,7 +309,7 @@ function onHostMessage(message, from) {
         return;
       }
       if (typeof message.id !== "string" || !/^[A-Za-z0-9_-]{16}$/.test(message.id) || message.id === room.players[0].id) return;
-      if (room.chat.refuses(from, message.id)) {
+      if (room.chat.refuses(from, message.id, message.pid)) {
         refuse(from, "kicked");
         return;
       }
@@ -320,7 +329,7 @@ function onHostMessage(message, from) {
         refuse(from, "full");
         return;
       } else {
-        room.players.push({ cid: nextCid++, id: message.id, name: cleanName(message.name), link: from, connected: true, lastHeard: Date.now(), entries: [], score: 0, correct: 0 });
+        room.players.push({ cid: nextCid++, id: message.id, pid: validPlayerId(message.pid), name: cleanName(message.name), link: from, connected: true, lastHeard: Date.now(), entries: [], score: 0, correct: 0 });
       }
       if (room.phase === "lobby") setNetStatus(lobbyStatus());
       changed();
@@ -387,7 +396,8 @@ function kickSeat(seat) {
   const p = room.players[seat];
   if (!p) return;
   const peer = p.link;
-  room.chat.remove(peer, p.id);
+  room.chat.remove(peer, p.id, p.pid);
+  room.chat.saveBannedPids();
   if (peer) {
     host.send({ type: "kicked" }, peer);
     const link = host.links.get(peer);
@@ -743,7 +753,7 @@ async function attempt(nextMode) {
   guest = mine;
   mine.addEventListener("status", ({ detail }) => {
     if (guest !== mine) return; // stale attempt
-    if (detail.status === "connected") mine.send({ type: "hello", v: PROTOCOL_VERSION, id: playerId(), name: myName() });
+    if (detail.status === "connected") mine.send({ type: "hello", v: PROTOCOL_VERSION, id: playerId(), name: myName(), pid: getPlayerId() });
     onAttemptStatus(mine, detail);
   });
   mine.addEventListener("message", ({ detail }) => {
@@ -1514,6 +1524,7 @@ export function initMultiplayer({ joinCode } = {}) {
   $("newCodeBtn").addEventListener("click", () => {
     if (role !== "host") return;
     store.remove(HOST_CODE_KEY);
+    clearBannedPidsStorage();
     room.players = room.players.slice(0, 1);
     reopenHost();
   });

@@ -17,7 +17,7 @@ const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXYZ23456789";
 export const CODE_LENGTH = 6;
 // 2: Expert's wrong guesses and hints, in answers and in packed logs.
 // 3: Expert can take an eighth hint, the silhouette.
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 const CONNECT_TIMEOUT_MS = 15000;
 
 // Every new Peer passes its ICE list explicitly: PeerJS's default includes
