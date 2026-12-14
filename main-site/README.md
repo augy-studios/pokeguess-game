@@ -149,6 +149,11 @@ Cloudflare TURN relay).
   searched with; the others join that code. The host starts the game once
   everyone is in, or after 30 seconds with at least two. Games are ranked
   the same way as any hosted game.
+- A reload does not lose the match for 15 minutes: the tab remembers it
+  (`sessionStorage`, `js/resume.js`) and reopens it as an ordinary party. The
+  host hosts the same code again with the same options and starts it by hand;
+  a guest rejoins that code, retrying while the host comes back. It never
+  starts a new search, and leaving or being removed forgets it.
 - Add a Vercel Firewall rule by hand: path `/api/match`, keyed by IP, 120
   requests per 60 seconds, action Deny.
 

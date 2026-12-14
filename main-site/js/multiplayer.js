@@ -51,6 +51,7 @@ import { newSeed, seedFromText } from "./seed.js";
 import { buildGame, isCorrect, pokemonName } from "./quiz.js";
 import { entry, packLog, unpackLog, cleanTyped, isAnswer, LOG_MAX_CHARS, NONE, SKIP, TIMEOUT } from "./log.js";
 import { scoreLog } from "./score.js";
+import { saveOnlineMatch, loadOnlineMatch, clearOnlineMatch } from "./resume.js";
 import { ChatRelay, cleanIncoming, initChat } from "./chat.js";
 
 const HOST_CODE_KEY = "pokeguessr.hostCode";
@@ -177,22 +178,26 @@ const joinLink = (c) => `${location.origin}/?join=${c}`;
 
 // `online` is { code, size } for a host an online match picked: that code,
 // and a game always on a fresh seed from the server, so it can be ranked.
-export function startHosting(online = null) {
+// `resume` is { code, plan } for a host reopening its online match after a
+// reload: the same code and options, as an ordinary party the host starts by
+// hand, leaving the personal host code alone.
+export function startHosting(online = null, resume = null) {
   if (role === "host" && host) return;
-  const chosen = game.getSetup();
+  const chosen = resume ? { ...resume.plan, seed: null } : game.getSetup();
   if (!chosen) return;
   closeAll();
   role = "host";
-  room = newRoom({ difficulty: chosen.difficulty, types: chosen.types, count: chosen.count, seed: online ? null : chosen.seed?.text ?? null }, chosen.format);
+  room = newRoom({ difficulty: chosen.difficulty, types: chosen.types, count: chosen.count, seed: online || resume ? null : chosen.seed?.text ?? null }, chosen.format);
   if (online) room.online = { size: online.size, code: online.code, since: Date.now() };
+  if (resume) room.fixedCode = { code: resume.code, until: Date.now() + MATCH_JOIN_MS };
   openHost();
 }
 
 function openHost() {
   // An online match hosts under the code the match gave, and leaves the
   // personal host code alone.
-  code = room.online ? room.online.code : (readCode(HOST_CODE_KEY) ?? generateCode());
-  if (!room.online) store.set(HOST_CODE_KEY, code);
+  code = room.online ? room.online.code : room.fixedCode ? room.fixedCode.code : (readCode(HOST_CODE_KEY) ?? generateCode());
+  if (!room.online && !room.fixedCode) store.set(HOST_CODE_KEY, code);
 
   game.showPanel("net");
   $("netTitle").textContent = room.online ? "Online match" : "Game with others";
@@ -201,7 +206,7 @@ function openHost() {
   $("hostCode").textContent = code;
   $("hostQr").innerHTML = qrToSvg(joinLink(code));
   $("copyLinkLabel").textContent = "Copy link";
-  $("newCodeBtn").classList.toggle("hidden", Boolean(room.online));
+  $("newCodeBtn").classList.toggle("hidden", Boolean(room.online || room.fixedCode));
   $("netRetryBtn").classList.add("hidden");
   $("netCancelLabel").textContent = "Cancel";
   setNetStatus(navigator.onLine === false ? "Playing with others needs a connection to pair." : "Setting up the code.");
@@ -211,6 +216,15 @@ function openHost() {
   host = mine;
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
+    if (detail.taken && room?.fixedCode) {
+      // Our own code, not yet let go of by the broker after the reload: the
+      // same code again, every two seconds for a while, never a new one.
+      if (Date.now() < room.fixedCode.until) {
+        setNetStatus("Reopening your online match.");
+        setTimeout(() => host === mine && room?.fixedCode && reopenHost(), MATCH_RETRY_MS);
+      } else setNetStatus("That code is still in use. Leave and try again in a minute.", true);
+      return;
+    }
     if (detail.taken && !retriedTaken && !room?.online) {
       // Another tab holds it, or the broker has not let go of it yet.
       retriedTaken = true;
@@ -791,6 +805,7 @@ const UNREACHABLE =
 
 // A failure before the lobby: a retry button, or, in an online match, a new search.
 function showFailure(text) {
+  clearOnlineMatch();
   setNetStatus(text, true);
   $("netRetryBtn").classList.toggle("hidden", Boolean(matchInfo));
   $("matchAgainBtn").classList.toggle("hidden", !matchInfo);
@@ -1235,6 +1250,7 @@ function syncMatchPicker() {
 
 // Stops a search, and forgets a match; a host or guest already running stays.
 function endMatch() {
+  clearOnlineMatch();
   search?.cancel();
   search = null;
   matchInfo = null;
@@ -1309,6 +1325,16 @@ function onMatched(detail, chosen) {
   const names = detail.players.map((p) => cleanName(p.name));
   const text = `Online match found: ${names.join(", ")}. ${describeHostOptions(detail.settings)}.`;
   matchInfo = { role: detail.role, text, joinUntil: Date.now() + MATCH_JOIN_MS };
+  // Remembered for this tab, so a reload can reopen it as a party.
+  saveOnlineMatch({
+    role: detail.role,
+    code: detail.code,
+    size: detail.size,
+    players: names,
+    settings: detail.settings,
+    text,
+    plan: detail.role === "host" ? { format: chosen.format, difficulty: chosen.difficulty, types: chosen.types, count: chosen.count } : null,
+  });
   if (detail.role === "host") startHosting({ code: detail.code, size: detail.size });
   else join(detail.code);
   // The lobby paints from a snapshot; show the match now too.
@@ -1318,6 +1344,7 @@ function onMatched(detail, chosen) {
 
 // A host nobody reached: stop, and offer a new search.
 function matchFailed(text) {
+  clearOnlineMatch();
   if (role === "host") stopHosting();
   game.showPanel("net");
   $("hostView").classList.add("hidden");
@@ -1326,6 +1353,26 @@ function matchFailed(text) {
   $("lobbyPlayers").innerHTML = "";
   $("matchAgainBtn").classList.remove("hidden");
   setNetStatus(text, true);
+}
+
+// After a reload: reopen the remembered online match as an ordinary party.
+// The host hosts the same code again; a guest rejoins it, retrying while the
+// host (who may be reloading too) gets back to the broker. Never a new search.
+function resumeOnlineMatch() {
+  const m = loadOnlineMatch();
+  if (!m) return false;
+  if (m.role === "host") {
+    startHosting(null, { code: m.code, plan: m.plan });
+    matchInfo = { role: "host", text: `Reopened your online match: players can rejoin with code ${m.code}.`, joinUntil: 0 };
+    $("matchInfo").textContent = matchInfo.text;
+    $("matchInfo").classList.remove("hidden");
+  } else {
+    matchInfo = { role: "guest", text: m.text || "Online match.", joinUntil: Date.now() + MATCH_JOIN_MS };
+    join(m.code);
+    $("matchInfo").textContent = matchInfo.text;
+    $("matchInfo").classList.remove("hidden");
+  }
+  return true;
 }
 
 /* ======================================================================
@@ -1503,8 +1550,11 @@ export function initMultiplayer({ joinCode } = {}) {
   // Otherwise the last code is filled in, ready.
   const fromLink = normaliseCode(joinCode);
   if (isValidCode(fromLink)) {
+    clearOnlineMatch();
     $("joinInput").value = fromLink;
     join(fromLink);
+  } else if (resumeOnlineMatch()) {
+    // Back in an online match after a reload.
   } else {
     const last = readCode(LAST_CODE_KEY);
     if (last) $("joinInput").value = last;
