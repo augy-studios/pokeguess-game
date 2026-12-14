@@ -53,6 +53,31 @@ Without the variables the site still works in full; the API answers
 `not_configured`, every game says it is not scored, and Share replay gives
 the long link.
 
+## Online matches
+
+"Find a match" (beside Host and Join) pairs a player with strangers who are
+searching too, then plays over the usual peer to peer pairing (STUN, then the
+Cloudflare TURN relay).
+
+- The player picks a match size, 2 to 8 (Head to head is always 2). Only
+  players who picked the same size are matched. A search polls
+  `POST /api/match` about every two seconds; one queue is shared by every
+  uwugames app (`migrations/002_uwugames_matchmaking.sql`, already applied,
+  safe to run again).
+- Skill first, then anyone: a browser's skill is the percentile of its best
+  leaderboard score among every name's best, worked out on the server from
+  the games that browser started (`migrations/003_pokeguess_match_skill.sql`,
+  `api/_lib/skill.js`). No ranked games means unrated, treated as 0.5. The
+  window starts at plus or minus 0.1 and widens until, after 30 seconds,
+  anyone matches. If the function in 003 is not applied, searches still work
+  unrated.
+- The longest waiting player hosts, under the code and with the options they
+  searched with; the others join that code. The host starts the game once
+  everyone is in, or after 30 seconds with at least two. Games are ranked
+  the same way as any hosted game.
+- Add a Vercel Firewall rule by hand: path `/api/match`, keyed by IP, 120
+  requests per 60 seconds, action Deny.
+
 ## Before every deploy
 
 1. Bump `VERSION` in `main-site/sw.js`. Without it, returning visitors keep
@@ -66,6 +91,7 @@ node scripts/check-precache.mjs    # everything the app loads, every artwork, wo
 node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
 node scripts/test-quiz.mjs         # data, seeds, games, typed answers, logs, scoring
 node scripts/test-verify.mjs       # the API's check on a finished game, without a database
+node scripts/test-match.mjs        # /api/match's input checks, with a stub database
 ```
 
 **If you change `js/pokemon.js`, `js/rules.js`, `js/seed.js`, `js/quiz.js`,

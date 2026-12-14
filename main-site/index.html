@@ -168,6 +168,15 @@
                     <p class="field-note" id="formatNote"></p>
                     <button id="hostBtn" class="btn btn-quiet pill" type="button"><span data-icon="wifi"></span>Host a game</button>
 
+                    <div class="match-find">
+                        <p class="field-label"><label for="matchSize">Or play online with strangers</label></p>
+                        <div class="guess">
+                            <select id="matchSize" class="field" aria-label="Players in the match"></select>
+                            <button id="matchBtn" class="btn btn-primary" type="button"><span data-icon="users"></span>Find a match</button>
+                        </div>
+                        <p class="field-note" id="matchNote"></p>
+                    </div>
+
                     <form id="joinForm" class="join" autocomplete="off">
                         <p class="field-label"><label for="joinInput">Or join a game with its code</label></p>
                         <div class="guess">
@@ -182,6 +191,7 @@
             <!-- Hosting or joining a game with others, before it starts. -->
             <section id="net" class="panel net hidden" aria-labelledby="netTitle">
                 <h3 id="netTitle" class="panel-title">Game with others</h3>
+                <p id="matchInfo" class="lobby-summary match-info hidden"></p>
                 <p id="lobbySummary" class="lobby-summary"></p>
                 <div id="hostView" class="host-view hidden">
                     <p class="net-lead">On the other devices, open this site and enter the code, scan it, or open the link.</p>
@@ -197,6 +207,7 @@
                 <div class="round-actions">
                     <button id="lobbyStartBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="play"></span>Start game</button>
                     <button id="newCodeBtn" class="btn btn-quiet pill hidden" type="button"><span data-icon="refresh"></span>New code</button>
+                    <button id="matchAgainBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Search again</button>
                     <button id="netRetryBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Try again</button>
                     <button id="netCancelBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span><span id="netCancelLabel">Cancel</span></button>
                 </div>

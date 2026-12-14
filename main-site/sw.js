@@ -43,7 +43,7 @@
 //    does not already have, a few at a time. Which ones is art/list.json,
 //    written by scripts/vendor-pokemon.mjs.
 
-const VERSION = "pokeguessr-v5";
+const VERSION = "pokeguessr-v6";
 const ART_VERSION = "pokeguessr-art-v1";
 
 const SHELL = `pokeguessr-shell-${VERSION}`;
@@ -75,6 +75,7 @@ const PRECACHE = [
   "/js/icons.js",
   "/js/leaderboard.js",
   "/js/log.js",
+  "/js/matchmaking.js",
   "/js/multiplayer.js",
   "/js/net.js",
   "/js/pokemon.js",

@@ -38,6 +38,7 @@ the browser and the server always agree on a game.
 | `replay.js` | The instant replay. |
 | `net.js` | Pairing over PeerJS, STUN first with a Cloudflare TURN fallback for guests, from `docs/STUN-p2p-spec.md` and `docs/CFTURN-p2p-spec.md`. |
 | `multiplayer.js` | Games with others on top of `net.js`: hosting, joining, the three ways to play. |
+| `matchmaking.js` | The client of an online match search (`MatchSearch`), polling `/api/match`. |
 | `qr.js` | QR encoder for the join link, so it works offline. |
 | `tray.js` | The edge tray, from `docs/edge-tray-spec.md`. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
@@ -126,6 +127,31 @@ The page plays the game; the API checks it.
 It cannot stop somebody reading the artwork request in devtools; it is meant
 to stop scripted and forged games.
 
+## Online matches
+
+"Find a match" (beside Host and Join) pairs a player with strangers who are
+searching too, then plays over the usual peer to peer pairing (STUN, then the
+Cloudflare TURN relay).
+
+- The player picks a match size, 2 to 8 (Head to head is always 2). Only
+  players who picked the same size are matched. A search polls
+  `POST /api/match` about every two seconds; one queue is shared by every
+  uwugames app (`migrations/002_uwugames_matchmaking.sql`, already applied,
+  safe to run again).
+- Skill first, then anyone: a browser's skill is the percentile of its best
+  leaderboard score among every name's best, worked out on the server from
+  the games that browser started (`migrations/003_pokeguess_match_skill.sql`,
+  `api/_lib/skill.js`). No ranked games means unrated, treated as 0.5. The
+  window starts at plus or minus 0.1 and widens until, after 30 seconds,
+  anyone matches. If the function in 003 is not applied, searches still work
+  unrated.
+- The longest waiting player hosts, under the code and with the options they
+  searched with; the others join that code. The host starts the game once
+  everyone is in, or after 30 seconds with at least two. Games are ranked
+  the same way as any hosted game.
+- Add a Vercel Firewall rule by hand: path `/api/match`, keyed by IP, 120
+  requests per 60 seconds, action Deny.
+
 ## api
 
 | Endpoint | What it does |
@@ -137,6 +163,7 @@ to stop scripted and forged games.
 | `POST /api/leaderboard/name` | Checks a name for the settings, under the same rules |
 | `POST /api/replay/create` | Stores a replay for a `/r/<id>` link |
 | `GET /api/replay?id=` | The replay behind a `/r/<id>` link |
+| `POST /api/match` | Online match search: one poll, or a cancel (see Online matches) |
 | `POST /api/turn` | Short-lived Cloudflare TURN credentials for a guest whose direct link failed; same site only |
 
 `_lib/verify.js` is the check; `scripts/test-verify.mjs` tests it without a

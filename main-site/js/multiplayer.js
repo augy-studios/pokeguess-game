@@ -36,10 +36,11 @@ import {
 import * as game from "./game.js";
 import * as view from "./view.js";
 import { qrToSvg } from "./qr.js";
-import { api } from "./api.js";
+import { api, clientKey } from "./api.js";
+import { MatchSearch, MATCH_UNAVAILABLE, formatWait } from "./matchmaking.js";
 import { copyText, hydrateIcons, store } from "./ui.js";
 import { getSettings } from "./settings.js";
-import { MAX_PLAYERS, MODE_LABELS, MP_MODES, turnLimitMs, hintLimit, isTypeMask, difficultyById, maxCount } from "./rules.js";
+import { MAX_PLAYERS, MODE_LABELS, MP_MODES, describeTypes, turnLimitMs, hintLimit, isTypeMask, difficultyById, maxCount } from "./rules.js";
 import { newSeed, seedFromText } from "./seed.js";
 import { buildGame, isCorrect, pokemonName } from "./quiz.js";
 import { entry, packLog, unpackLog, cleanTyped, isAnswer, LOG_MAX_CHARS, NONE, SKIP, TIMEOUT } from "./log.js";
@@ -63,6 +64,11 @@ const COUNTDOWN_MS = 3000;
 const REVEAL_MS = 2200;
 // Guests see each Pokemon a moment after the host does.
 const GRACE_MS = 800;
+// Online matches: how long a host waits for the others, how long a guest
+// keeps trying a host that has not reached the broker yet, and how often.
+const MATCH_WAIT_MS = 30000;
+const MATCH_JOIN_MS = 20000;
+const MATCH_RETRY_MS = 2000;
 const NAME_MAX = 20;
 const PHASES = ["lobby", "starting", "countdown", "question", "reveal", "over"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -159,26 +165,33 @@ function newRoom(plan, format) {
 
 const joinLink = (c) => `${location.origin}/?join=${c}`;
 
-export function startHosting() {
+// `online` is { code, size } for a host an online match picked: that code,
+// and a game always on a fresh seed from the server, so it can be ranked.
+export function startHosting(online = null) {
   if (role === "host" && host) return;
   const chosen = game.getSetup();
   if (!chosen) return;
   closeAll();
   role = "host";
-  room = newRoom({ difficulty: chosen.difficulty, types: chosen.types, count: chosen.count, seed: chosen.seed?.text ?? null }, chosen.format);
+  room = newRoom({ difficulty: chosen.difficulty, types: chosen.types, count: chosen.count, seed: online ? null : chosen.seed?.text ?? null }, chosen.format);
+  if (online) room.online = { size: online.size, code: online.code, since: Date.now() };
   openHost();
 }
 
 function openHost() {
-  code = readCode(HOST_CODE_KEY) ?? generateCode();
-  store.set(HOST_CODE_KEY, code);
+  // An online match hosts under the code the match gave, and leaves the
+  // personal host code alone.
+  code = room.online ? room.online.code : (readCode(HOST_CODE_KEY) ?? generateCode());
+  if (!room.online) store.set(HOST_CODE_KEY, code);
 
   game.showPanel("net");
-  $("hostView").classList.remove("hidden");
+  $("netTitle").textContent = room.online ? "Online match" : "Game with others";
+  $("matchAgainBtn").classList.add("hidden");
+  $("hostView").classList.toggle("hidden", Boolean(room.online));
   $("hostCode").textContent = code;
   $("hostQr").innerHTML = qrToSvg(joinLink(code));
   $("copyLinkLabel").textContent = "Copy link";
-  $("newCodeBtn").classList.remove("hidden");
+  $("newCodeBtn").classList.toggle("hidden", Boolean(room.online));
   $("netRetryBtn").classList.add("hidden");
   $("netCancelLabel").textContent = "Cancel";
   setNetStatus(navigator.onLine === false ? "Playing with others needs a connection to pair." : "Setting up the code.");
@@ -188,7 +201,7 @@ function openHost() {
   host = mine;
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
-    if (detail.taken && !retriedTaken) {
+    if (detail.taken && !retriedTaken && !room?.online) {
       // Another tab holds it, or the broker has not let go of it yet.
       retriedTaken = true;
       store.remove(HOST_CODE_KEY);
@@ -196,8 +209,10 @@ function openHost() {
       return;
     }
     if (detail.status === "waiting") retriedTaken = false;
-    if (detail.status === "error") setNetStatus(detail.message, true);
-    else if (room?.phase === "lobby") setNetStatus(lobbyStatus());
+    if (detail.status === "error") {
+      setNetStatus(detail.message, true);
+      if (room?.online && room.phase === "lobby") matchFailed(detail.message);
+    } else if (room?.phase === "lobby") setNetStatus(lobbyStatus());
     if (detail.status === "connected") acquireWakeLock();
     renderBar();
   });
@@ -233,6 +248,7 @@ const connectedPlayers = () => room.players.filter((p) => p.connected);
 
 function lobbyStatus() {
   const n = connectedPlayers().length;
+  if (room.online && n < 2) return "Match found. Waiting for the others to connect.";
   if (n < 2) return "Waiting for others to join.";
   if (room.format === "duel" && n > 2) return "Head to head is for two players.";
   return `${n} players ready. Start when everyone is in.`;
@@ -431,6 +447,16 @@ function over() {
 function hostTick() {
   if (role !== "host" || !room) return;
   const now = Date.now();
+  if (room.online && room.phase === "lobby") {
+    // Everyone is in, or the wait is up and enough are.
+    const n = connectedPlayers().length;
+    if (n >= room.online.size) startGame();
+    else if (now - room.online.since >= MATCH_WAIT_MS) {
+      if (n >= 2) startGame();
+      else matchFailed("Nobody joined the match.");
+      return;
+    }
+  }
   if (room.phase === "countdown" && now >= room.phaseEnds) startTurn(0);
   else if (room.phase === "question") {
     const active = room.format === "turns" ? room.players[activeSeat()] : null;
@@ -573,8 +599,10 @@ export async function join(input, { forceRelay = false } = {}) {
     $("lobbySummary").textContent = "";
     $("lobbyPlayers").innerHTML = "";
     $("netCancelLabel").textContent = "Leave";
+    $("netTitle").textContent = matchInfo ? "Online match" : "Game with others";
   }
   $("netRetryBtn").classList.add("hidden");
+  $("matchAgainBtn").classList.add("hidden");
   setNetStatus(navigator.onLine === false ? "Playing with others needs a connection to pair." : `Connecting to ${c}.`);
 
   // Skip the direct attempt if this code needed the relay last time.
@@ -670,8 +698,27 @@ function connectedText() {
 const UNREACHABLE =
   "Could not reach the host. Try joining the same wifi, or turn on a hotspot on one device and join it from the others. Check the code is still the one on screen.";
 
-function onGuestStatus({ status, message }) {
+// A failure before the lobby: a retry button, or, in an online match, a new search.
+function showFailure(text) {
+  setNetStatus(text, true);
+  $("netRetryBtn").classList.toggle("hidden", Boolean(matchInfo));
+  $("matchAgainBtn").classList.toggle("hidden", !matchInfo);
+}
+
+function onGuestStatus({ status, message, type }) {
   const inGame = lastSnap && lastSnap.phase !== "lobby";
+  // The host of a match may not have reached the broker yet.
+  if (status === "error" && type === "peer-unavailable" && matchInfo?.role === "guest" && !inGame) {
+    if (Date.now() < matchInfo.joinUntil) {
+      setNetStatus("Waiting for the host to get ready.");
+      const c = code;
+      const info = matchInfo;
+      clearTimeout(matchRetry);
+      matchRetry = setTimeout(() => matchInfo === info && role === "guest" && code === c && join(c), MATCH_RETRY_MS);
+      renderBar();
+      return;
+    }
+  }
   if (status === "connected") {
     reconnects = 0;
     acquireWakeLock();
@@ -682,16 +729,12 @@ function onGuestStatus({ status, message }) {
       reconnects++;
       setTimeout(() => role === "guest" && guest?.status === "dropped" && join(code), 1500);
     } else if (!inGame) {
-      setNetStatus("The connection dropped.", true);
-      $("netRetryBtn").classList.remove("hidden");
+      showFailure("The connection dropped.");
     }
   } else if (status === "unreachable" || status === "error") {
     const text = status === "unreachable" ? UNREACHABLE : message;
     if (inGame) renderBar(text);
-    else {
-      setNetStatus(text, true);
-      $("netRetryBtn").classList.remove("hidden");
-    }
+    else showFailure(text);
   }
   renderBar();
 }
@@ -1041,6 +1084,8 @@ function renderLobby(s) {
   drawn.round = -1;
   drawn.resultRound = -1;
   $("lobbySummary").textContent = `${MODE_LABELS[s.format]}: ${game.describeSettings(s.plan)}.`;
+  $("matchInfo").classList.toggle("hidden", !matchInfo);
+  if (matchInfo) $("matchInfo").textContent = matchInfo.text;
   const list = $("lobbyPlayers");
   list.innerHTML = s.players.map(() => `<li><span class="mp-dot" aria-hidden="true"></span><span class="lobby-name"></span></li>`).join("");
   list.querySelectorAll("li").forEach((li, i) => {
@@ -1055,6 +1100,120 @@ function renderLobby(s) {
   $("lobbyStartBtn").disabled = !enough || s.phase === "starting";
   if (s.phase === "starting") setNetStatus("Starting the game.");
   else if (!isHost && guest?.status === "connected") setNetStatus(connectedText());
+}
+
+/* ======================================================================
+   Online matches
+   ====================================================================== */
+
+let search = null; // MatchSearch while looking
+let matchInfo = null; // { role, text, joinUntil } once matched
+let matchRetry = null;
+
+const pickedFormat = () => $("formatPick").querySelector('[aria-checked="true"]')?.dataset.format ?? "race";
+
+// Head to head is for two, so there is nothing to pick.
+function syncMatchPicker() {
+  const duel = pickedFormat() === "duel";
+  $("matchSize").classList.toggle("hidden", duel);
+  $("matchNote").textContent = duel
+    ? "Head to head matches are for two players."
+    : "Pairs you with players who picked the same size. Online matches always use a fresh game.";
+}
+
+// Stops a search, and forgets a match; a host or guest already running stays.
+function endMatch() {
+  search?.cancel();
+  search = null;
+  matchInfo = null;
+  clearTimeout(matchRetry);
+  $("matchInfo").classList.add("hidden");
+  $("matchAgainBtn").classList.add("hidden");
+}
+
+function findMatch() {
+  if (game.soloActive()) return;
+  const chosen = game.getSetup();
+  if (!chosen) return;
+  closeAll();
+  role = null;
+  endMatch();
+  stopHostingState();
+  const size = chosen.format === "duel" ? 2 : Number($("matchSize").value) || 2;
+  const settings = {
+    mode: MODE_LABELS[chosen.format],
+    level: difficultyById(chosen.difficulty).label,
+    types: describeTypes(chosen.types).slice(0, 40),
+    pokemon: chosen.count,
+  };
+  const mine = new MatchSearch({ clientKey: clientKey(), size, code: generateCode(), name: getSettings().name ?? "", settings });
+  search = mine;
+
+  game.showPanel("net");
+  $("netTitle").textContent = "Online match";
+  $("hostView").classList.add("hidden");
+  $("newCodeBtn").classList.add("hidden");
+  $("lobbyStartBtn").classList.add("hidden");
+  $("netRetryBtn").classList.add("hidden");
+  $("matchAgainBtn").classList.add("hidden");
+  $("matchInfo").classList.add("hidden");
+  $("lobbyPlayers").innerHTML = "";
+  $("netCancelLabel").textContent = "Cancel";
+  $("lobbySummary").textContent = `Looking for ${size} players: ${MODE_LABELS[chosen.format]}, ${game.describeSettings(chosen)}.`;
+  setNetStatus("Searching for players… 0:00");
+
+  mine.addEventListener("status", ({ detail }) => {
+    if (search !== mine) return;
+    const others = detail.searching;
+    setNetStatus(
+      `Searching for players… ${formatWait(detail.waitedMs)}` +
+        (others > 0 ? ` ${others} other${others === 1 ? " is" : "s are"} searching.` : "")
+    );
+  });
+  mine.addEventListener("error", ({ detail }) => {
+    if (search !== mine) return;
+    search = null;
+    setNetStatus(detail.message || MATCH_UNAVAILABLE, true);
+    $("matchAgainBtn").classList.remove("hidden");
+  });
+  mine.addEventListener("matched", ({ detail }) => {
+    if (search !== mine) return;
+    search = null;
+    onMatched(detail, chosen);
+  });
+  mine.start();
+}
+
+function stopHostingState() {
+  if (role === "host") stopHosting();
+}
+
+function describeHostOptions(o) {
+  const parts = [o.mode, o.level, o.types, o.pokemon !== undefined ? `${o.pokemon} Pokémon` : null].filter((x) => x !== undefined && x !== null && x !== "");
+  return parts.length ? parts.join(", ") : "the host's options";
+}
+
+function onMatched(detail, chosen) {
+  const names = detail.players.map((p) => cleanName(p.name));
+  const text = `Online match found: ${names.join(", ")}. ${describeHostOptions(detail.settings)}.`;
+  matchInfo = { role: detail.role, text, joinUntil: Date.now() + MATCH_JOIN_MS };
+  if (detail.role === "host") startHosting({ code: detail.code, size: detail.size });
+  else join(detail.code);
+  // The lobby paints from a snapshot; show the match now too.
+  $("matchInfo").textContent = text;
+  $("matchInfo").classList.remove("hidden");
+}
+
+// A host nobody reached: stop, and offer a new search.
+function matchFailed(text) {
+  if (role === "host") stopHosting();
+  game.showPanel("net");
+  $("hostView").classList.add("hidden");
+  $("lobbyStartBtn").classList.add("hidden");
+  $("newCodeBtn").classList.add("hidden");
+  $("lobbyPlayers").innerHTML = "";
+  $("matchAgainBtn").classList.remove("hidden");
+  setNetStatus(text, true);
 }
 
 /* ======================================================================
@@ -1145,6 +1304,7 @@ function releaseWakeLock() {
 }
 
 function leave() {
+  endMatch();
   if (role === "host") stopHosting();
   else if (role === "guest") leaveGuest();
   game.backToSetup();
@@ -1168,12 +1328,20 @@ export function initMultiplayer({ joinCode } = {}) {
 
   $("hostBtn").addEventListener("click", () => {
     if (game.soloActive()) return;
+    endMatch();
     startHosting();
   });
   $("joinForm").addEventListener("submit", (e) => {
     e.preventDefault();
+    endMatch();
     join($("joinInput").value);
   });
+  $("matchSize").innerHTML = Array.from({ length: MAX_PLAYERS.race - 1 }, (_, i) => `<option value="${i + 2}">${i + 2} players</option>`).join("");
+  $("matchSize").value = "2";
+  $("matchBtn").addEventListener("click", findMatch);
+  $("matchAgainBtn").addEventListener("click", findMatch);
+  $("formatPick").addEventListener("click", syncMatchPicker);
+  syncMatchPicker();
   $("joinInput").addEventListener("input", (e) => {
     const c = normaliseCode(e.target.value);
     if (c !== e.target.value) e.target.value = c;
@@ -1188,6 +1356,7 @@ export function initMultiplayer({ joinCode } = {}) {
     reopenHost();
   });
   $("netRetryBtn").addEventListener("click", () => {
+    endMatch();
     if (role === "guest" || code) join(code);
   });
   $("netCancelBtn").addEventListener("click", leave);
