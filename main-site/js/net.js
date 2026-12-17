@@ -219,6 +219,19 @@ class Connection extends EventTarget {
   }
 }
 
+/* ---- seats ---- */
+
+// What a new link does. `held` is the seated links: [{ id, key }], where key
+// is the guest's stable id from its connect metadata. The same guest coming
+// back replaces its own old link even at the cap; anyone else past the cap
+// is turned away.
+export function seatDecision({ maxGuests, held, key }) {
+  const same = key ? held.filter((h) => h.key === key).map((h) => h.id) : [];
+  if (same.length) return { action: "replace", drop: same };
+  if (held.length >= maxGuests) return { action: "full", drop: [] };
+  return { action: "seat", drop: [] };
+}
+
 /* ---- host ---- */
 
 export class Host extends Connection {
@@ -238,16 +251,20 @@ export class Host extends Connection {
 
     this.peer.on("open", () => this.refreshStatus());
     this.peer.on("connection", (link) => {
-      if (this.maxGuests === 1) {
-        // The newcomer replaces the incumbent.
-        for (const old of [...this.links.values()]) this.drop(old);
-      } else if (this.links.size >= this.maxGuests) {
+      const held = [...this.links.values()].map((l) => ({ id: l.peer, key: l.metadata?.sid }));
+      const seat = seatDecision({ maxGuests: this.maxGuests, held, key: link.metadata?.sid });
+      if (seat.action === "full") {
         link.on("open", () => {
-          link.send({ type: "full" });
+          try {
+            link.send({ type: "full" });
+          } catch {
+            // Already closing.
+          }
           link.close({ flush: true });
         });
         return;
       }
+      for (const id of seat.drop) this.drop(this.links.get(id));
       this.bindLink(link);
     });
     this.peer.on("error", (error) => {
