@@ -1452,15 +1452,27 @@ function matchFailed(text) {
 }
 
 // After a reload: reopen the remembered online match as an ordinary party.
+// So a reload hosts this code again, like a reopened online match.
+function keepPartyForReload() {
+  const base = loadOnlineMatch();
+  if (base?.role === "host" && base.code === code) return;
+  const { difficulty, types, count } = room.plan;
+  saveOnlineMatch({ role: "host", code, size: MAX_PLAYERS[room.format], players: [], settings: {}, text: "", party: true, plan: { format: room.format, difficulty, types, count } });
+}
+
 // The host hosts the same code again; a guest rejoins it, retrying while the
 // host (who may be reloading too) gets back to the broker. Never a new search.
 function resumeOnlineMatch() {
+  // A shared replay in the address never resumes a match.
+  if (new URLSearchParams(location.search).has("watch")) return false;
   const m = loadOnlineMatch();
   if (!m) return false;
   if (m.role === "host") {
     startHosting(null, { code: m.code, plan: m.plan });
-    matchInfo = { role: "host", text: `Reopened your online match: players can rejoin with code ${m.code}.`, joinUntil: 0 };
-    $("matchInfo").textContent = matchInfo.text;
+    const text = `Reopened your ${m.party ? "game" : "online match"}. Players can rejoin with code ${m.code}.`;
+    // A party is not a matched game: no search to go back to.
+    if (!m.party) matchInfo = { role: "host", text, joinUntil: 0 };
+    $("matchInfo").textContent = text;
     $("matchInfo").classList.remove("hidden");
   } else {
     matchInfo = { role: "guest", text: m.text || "Online match.", joinUntil: Date.now() + MATCH_JOIN_MS };
@@ -1652,7 +1664,10 @@ export function initMultiplayer({ joinCode } = {}) {
 
   // Reloading or leaving: tell the guests, so they rejoin instead of freezing.
   window.addEventListener("pagehide", () => {
-    if (role === "host") host?.send({ type: "host-reload" });
+    if (role !== "host" || !host) return;
+    if (room && (room.players.some((p) => p.link) || room.phase !== "lobby")) keepPartyForReload();
+    else if (!room?.online && !room?.fixedCode) clearOnlineMatch();
+    host.send({ type: "host-reload" });
   });
 
   // From a join link: a scanned QR code means "join this", so it joins.

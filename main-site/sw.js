@@ -43,7 +43,7 @@
 //    does not already have, a few at a time. Which ones is art/list.json,
 //    written by scripts/vendor-pokemon.mjs.
 
-const VERSION = "pokeguessr-v10";
+const VERSION = "pokeguessr-v11";
 const ART_VERSION = "pokeguessr-art-v1";
 
 const SHELL = `pokeguessr-shell-${VERSION}`;

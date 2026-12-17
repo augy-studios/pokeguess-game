@@ -40,6 +40,11 @@ saveOnlineMatch({ role: "guest", code: "bcdfgh", size: 2, players: ["A"], settin
 m = loadOnlineMatch(t0 + 1000, st);
 check("guest match comes back, code upper case", m?.role === "guest" && m.code === "BCDFGH" && m.plan === null);
 
+saveOnlineMatch({ ...host, players: [], settings: {}, text: "", party: true }, t0, st);
+m = loadOnlineMatch(t0 + 1000, st);
+check("party host record comes back flagged", m?.role === "host" && m.party === true && m.plan.count === 5);
+check("online record is not a party", (saveOnlineMatch(host, t0, st), loadOnlineMatch(t0, st)?.party) === false);
+
 check("fresh just under 15 minutes", loadOnlineMatch(t0 + RESUME_MAX_MS - 1, st) !== null);
 check("stale after 15 minutes", loadOnlineMatch(t0 + RESUME_MAX_MS, st) === null);
 check("stale match is cleared", st.getItem(ONLINE_MATCH_KEY) === null);

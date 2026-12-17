@@ -19,7 +19,7 @@ function tabStorage() {
   }
 }
 
-// `m` is { role, code, size, players: [names], settings, text, plan } where
+// `m` is { role, code, size, players: [names], settings, text, plan, party } where
 // plan ({ format, difficulty, types, count }) is the host's own game options.
 export function saveOnlineMatch(m, now = Date.now(), storage = tabStorage()) {
   try {
@@ -74,6 +74,7 @@ export function loadOnlineMatch(now = Date.now(), storage = tabStorage()) {
     size: Number.isInteger(m.size) ? m.size : 2,
     players: Array.isArray(m.players) ? m.players.slice(0, 16).map((n) => String(n).slice(0, 40)) : [],
     settings: m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? m.settings : {},
+    party: m.party === true,
     text: typeof m.text === "string" ? m.text.slice(0, 300) : "",
     plan: m.role === "host" ? { format: m.plan.format, difficulty: m.plan.difficulty, types: m.plan.types, count: m.plan.count } : null,
     at: m.at,
