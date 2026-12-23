@@ -1308,3 +1308,6 @@ select.field { flex: 0 0 auto; width: auto; min-width: 7.5em; }
   transition-delay: calc(var(--i, 0) * 18ms), calc(var(--i, 0) * 18ms), calc(var(--i, 0) * 18ms), 0s, 0s, 0s;
 }
 .liquid-glass .tray.collapsed .tray-buttons > [data-lens] { transition-delay: 0s; }
+
+/* A little more tint, so muted text in a dialog keeps 4.5:1. */
+.liquid-glass .modal { --lens-tint-large: color-mix(in srgb, var(--bg) 86%, transparent); }
