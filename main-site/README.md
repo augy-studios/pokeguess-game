@@ -13,9 +13,19 @@ functions.
 | `art/` | Every Pokémon's official artwork as WebP, and `list.json`, by `scripts/vendor-pokemon.mjs`. |
 | `css/theme.css` | The uwuapps theme, verbatim from `docs/uwuapps-theme.md`, time-based mode included. |
 | `css/style.css` | Layout, the edge tray, the silhouette, the answers, the replay. |
+| `css/liquid-glass.css` | The liquid glass, unchanged from `docs/liquid-glass-spec.md`. |
 | `js/` | ES modules, below. |
 | `api/` | The leaderboard and replay API, below. |
 | `images/` | Manifest screenshots, at the sizes `manifest.json` gives. |
+
+## Liquid glass
+
+The edge tray, the chat button and panel, and the dialogs are liquid glass, to
+`docs/liquid-glass-spec.md` at the repo root: they bend the page behind them
+in Chromium, and are frosted with lit edges elsewhere. The game card is
+content, so it stays plain. `js/glass-page.js` and `css/liquid-glass.css` are
+copied from the spec unchanged; `js/glass.js` says what is glass here.
+Graphics Low in Settings brings back the plain frosted glass.
 
 ## js
 
@@ -42,6 +52,7 @@ the browser and the server always agree on a game.
 | `qr.js` | QR encoder for the join link, so it works offline. |
 | `tray.js` | The edge tray, from `docs/edge-tray-spec.md`. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
+| `glass.js`, `glass-page.js` | Liquid glass: what is glass here, and the lens that draws it (see Liquid glass). |
 | `theme.js`, `icons.js`, `ui.js`, `update-bar.js`, `app.js` | Theme, inline SVG icons, modal and storage helpers, the update bar, and boot. |
 
 ## The game
